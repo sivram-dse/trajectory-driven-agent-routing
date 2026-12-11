@@ -14,12 +14,13 @@ quality-vs-latency utility, using only question features and past history.
 |---|---|
 | Real 50-task pilot | Done and validated: 150 records (148 ok, 2 P1 invalid_output), local Ollama, prompt v2, spaCy features. Exploratory |
 | Main study | Completed and validated: 1,200 HotpotQA tasks, 3,600 workflow records; full report in `results/real_main_n1200/` (generated locally, not committed) |
+| MuSiQue feasibility pilot | Completed: 30 answerable dev questions, stratified 10 each at 2/3/4 hops; 90 P1/P2/P3 records. Exploratory only; see `docs/musique-pilot.md` |
 | Scoring | EM/F1 identical to the official `hotpot_evaluate_v1.py` on 20 fixed pairs |
 | Integrity | Refuses synthetic/mock/cloud/remote models, configuration or model-digest changes on resume, incomplete stages |
 
 The main run recorded 3,537 `ok`, 62 `invalid_output` (all P1), and 1 P3 timeout (during a power interruption). The learned router did not demonstrate a statistically clear utility improvement over the strongest simple baseline on the held-out test set. See `docs/experiment-methodology.md` and `docs/limitations.md` for scope and interpretation. Dataset files, trajectory logs, trained bundles, and generated results are intentionally excluded from this source repository.
 
-The focused paper exploration is documented in [`docs/paper-exploration.md`](docs/paper-exploration.md). It proposes an opt-in P1-first escalation study using runtime signals, with a new prospective holdout and no changes to the completed main-study results.
+The focused paper exploration is documented in [`docs/paper-exploration.md`](docs/paper-exploration.md). The separate MuSiQue pilot is summarized in [`docs/musique-pilot.md`](docs/musique-pilot.md); it leaves the completed HotpotQA results unchanged and is not evidence of cross-dataset superiority.
 
 ### What the pilot proves
 - The real pipeline works end to end: local model, collection, validation, router training, experiments, demo.

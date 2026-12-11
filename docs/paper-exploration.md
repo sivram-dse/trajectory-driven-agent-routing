@@ -43,7 +43,7 @@ Add opt-in event logging and run a small development sample on the same HotpotQA
 
 ### Stage C: prospective evaluation
 
-Use a new, task-disjoint held-out HotpotQA sample. Run policies prospectively with identical model, prompts, tools, timeout, and sampling settings. Preserve existing P1/P2/P3 benchmark definitions. Use paired bootstrap intervals by task and report all failures as failures under the predeclared scoring rule. Reserve any external dataset (for example, another multi-hop QA benchmark) for a later replication only if the within-dataset result warrants it.
+Use a new, task-disjoint held-out HotpotQA sample. Run policies prospectively with identical model, prompts, tools, timeout, and sampling settings. Preserve existing P1/P2/P3 benchmark definitions. Use paired bootstrap intervals by task and report all failures as failures under the predeclared scoring rule. The 30 MuSiQue dev questions used in the separate feasibility pilot are exploratory and must never be treated as held-out evaluation data. Any later external validation must use a task-disjoint sample that was not used for feature, threshold, or prompt choices.
 
 ### Required baselines and ablations
 
@@ -67,3 +67,5 @@ This remains an extension of trajectory-driven path selection for multi-hop QA. 
 ## Current conclusion from the completed study
 
 P3 has the highest mean F1 and success in the full-information test table, while P1 has much lower mean cost. The deployed router's utility advantage over the simple rule-based baseline is small and statistically uncertain (paired difference +0.009, 95% CI approximately [-0.010, +0.031]); the study does not establish that the learned router is superior. This motivates testing runtime evidence as a new information source, but does not establish that escalation will work.
+
+The initial MuSiQue feasibility pilot (30 answerable dev questions, 10 per hop count) completed all 90 workflow executions, but mean answer F1 was low for every path (P1 0.095, P2 0.126, P3 0.171). It supports technical feasibility only and is not evidence that the router or any workflow generalizes. See [`musique-pilot.md`](musique-pilot.md); keep these inspected questions out of later evaluation.

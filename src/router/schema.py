@@ -88,8 +88,8 @@ class TrajectoryRecord:
             if (self.n_subquestions, self.verifier_verdict, self.revised) != (None, None, None):
                 raise ValueError("P1 must not set n_subquestions/verifier_verdict/revised")
         else:
-            if self.n_subquestions is None or not 0 <= self.n_subquestions <= 3:
-                raise ValueError("P2/P3 require n_subquestions in 0..3")
+            if self.n_subquestions is None or not 0 <= self.n_subquestions <= 4:
+                raise ValueError("P2/P3 require n_subquestions in 0..4")
         if self.workflow is Workflow.P2 and (self.verifier_verdict, self.revised) != (None, None):
             raise ValueError("P2 must not set verifier_verdict/revised")
         if self.workflow is Workflow.P3:
