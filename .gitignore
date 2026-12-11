@@ -1,0 +1,22 @@
+# Python environments and generated caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.pytest-tmp/
+.tmp/
+.github-develop-inspect/
+
+# Local datasets, trajectory logs, and derived artifacts
+data/*
+!data/.gitkeep
+!data/demo_corpus/
+!data/demo_corpus/**
+models/*
+!models/.gitkeep
+results/*
+!results/.gitkeep
+
+# Local runtime logs
+*.log
