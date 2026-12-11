@@ -19,6 +19,8 @@ quality-vs-latency utility, using only question features and past history.
 
 The main run recorded 3,537 `ok`, 62 `invalid_output` (all P1), and 1 P3 timeout (during a power interruption). The learned router did not demonstrate a statistically clear utility improvement over the strongest simple baseline on the held-out test set. See `docs/experiment-methodology.md` and `docs/limitations.md` for scope and interpretation. Dataset files, trajectory logs, trained bundles, and generated results are intentionally excluded from this source repository.
 
+The focused paper exploration is documented in [`docs/paper-exploration.md`](docs/paper-exploration.md). It proposes an opt-in P1-first escalation study using runtime signals, with a new prospective holdout and no changes to the completed main-study results.
+
 ### What the pilot proves
 - The real pipeline works end to end: local model, collection, validation, router training, experiments, demo.
 - Workflow costs on this laptop: P1/P2/P3 about 509/2,022/2,571 tokens and 7.7/32.2/37.2 s per task.
