@@ -51,12 +51,15 @@ def musique_score(prediction: str | None, gold: str) -> tuple[int, float]:
     return em, 2 * precision * recall / (precision + recall)
 
 
-def load_sample(path: Path, per_hop: int, seed: int):
+def load_sample(path: Path, per_hop: int, seed: int, exclude_ids=(), batch: int | None = None):
+    excluded = {item.removeprefix("musique:") for item in exclude_ids}
     strata: dict[int, list[dict]] = defaultdict(list)
     with path.open(encoding="utf-8") as f:
         for line_no, line in enumerate(f, 1):
             row = json.loads(line)
             if row.get("answerable", True) is not True:
+                continue
+            if row["id"] in excluded:
                 continue
             hop = len(row.get("question_decomposition", []))
             if hop not in (2, 3, 4):
@@ -71,7 +74,13 @@ def load_sample(path: Path, per_hop: int, seed: int):
     selected = []
     for hop in (2, 3, 4):
         rows = sorted(strata[hop], key=lambda r: r["id"])
-        selected.extend(random.Random(seed + hop).sample(rows, per_hop))
+        chosen = random.Random(seed + hop).sample(rows, per_hop)
+        if batch is not None:
+            if per_hop % 3:
+                raise ValueError("staged evaluation requires --batch-size-per-hop divisible into three equal stages")
+            stage_size = per_hop // 3
+            chosen = chosen[(batch - 1) * stage_size:batch * stage_size]
+        selected.extend(chosen)
     # Interleave hop counts deterministically so a time interruption does not leave one
     # whole complexity stratum unobserved.
     selected.sort(key=lambda r: (len(r["question_decomposition"]), r["id"]))
@@ -97,17 +106,70 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", type=Path, default=Path("data/musique_ans_v1.0_dev.jsonl"))
     ap.add_argument("--per-hop", type=int, default=10, help="sample count for each of 2-, 3-, and 4-hop strata")
+    ap.add_argument("--batch", type=int, choices=(1, 2, 3), help="run one frozen stage of the 450-question evaluation")
+    ap.add_argument("--batch-size-per-hop", type=int, default=50,
+                    help="questions per hop level in each evaluation batch (default 50)")
+    ap.add_argument("--pilot-manifest", type=Path, default=Path("results/musique_pilot_n30/manifest.json"))
     ap.add_argument("--seed", type=int, default=20261211)
-    ap.add_argument("--out", type=Path, default=Path("results/musique_pilot_n30"))
+    ap.add_argument("--out", type=Path, default=None)
     a = ap.parse_args()
     if a.per_hop < 1:
         ap.error("--per-hop must be positive")
+    if a.batch and a.batch_size_per_hop < 1:
+        ap.error("--batch-size-per-hop must be positive")
+    if a.out is None:
+        a.out = (Path(f"results/musique_eval_batch{a.batch}_n{a.batch_size_per_hop * 3}")
+                 if a.batch else Path("results/musique_pilot_n30"))
     a.out.mkdir(parents=True, exist_ok=True)
     jsonl = a.out / "trajectories.jsonl"
     manifest_path = a.out / "manifest.json"
     report_path = a.out / "REPORT.md"
     try:
-        tasks, hops, aliases = load_sample(a.data, a.per_hop, a.seed)
+        pilot_ids = []
+        if a.batch:
+            if not a.pilot_manifest.exists():
+                raise ValueError(f"pilot manifest missing: {a.pilot_manifest}")
+            pilot_ids = json.loads(a.pilot_manifest.read_text(encoding="utf-8")).get("sample_ids", [])
+            if len(pilot_ids) != 30:
+                raise ValueError("pilot manifest must contain the 30 completed pilot question IDs")
+        effective_per_hop = a.batch_size_per_hop * 3 if a.batch else a.per_hop
+        master_manifest_sha256 = None
+        if a.batch:
+            frozen_batches = {}
+            for batch_id in (1, 2, 3):
+                stage_tasks, _, _ = load_sample(a.data, effective_per_hop, a.seed, pilot_ids, batch_id)
+                frozen_batches[str(batch_id)] = [task.task_id for task, _, _ in stage_tasks]
+            flattened = [task_id for ids in frozen_batches.values() for task_id in ids]
+            if len(flattened) != len(set(flattened)) or set(flattened) & set(pilot_ids):
+                raise ValueError("staged sample overlaps across batches or with the pilot")
+            if any(len(ids) != a.batch_size_per_hop * 3 for ids in frozen_batches.values()):
+                raise ValueError("a staged sample does not have the planned number of questions")
+            master_path = Path("results/musique_eval_n450/master_manifest.json")
+            master_path.parent.mkdir(parents=True, exist_ok=True)
+            master = {
+                "study": "MuSiQue 450-question staged external evaluation",
+                "dataset_sha256": sha256(a.data),
+                "sample_seed": a.seed,
+                "pilot_excluded_ids": pilot_ids,
+                "questions_per_hop_per_batch": a.batch_size_per_hop,
+                "planned_batches": 3,
+                "batch_ids": frozen_batches,
+            }
+            if master_path.exists():
+                prior_master = json.loads(master_path.read_text(encoding="utf-8"))
+                for key, value in master.items():
+                    if prior_master.get(key) != value:
+                        raise ValueError(f"frozen master sample differs for {key}: {master_path}")
+                master = prior_master
+            else:
+                master["frozen_at_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                master_path.write_text(json.dumps(master, indent=2), encoding="utf-8")
+            if master["batch_ids"].get(str(a.batch)) != frozen_batches[str(a.batch)]:
+                raise ValueError(f"batch {a.batch} IDs differ from the frozen master sample")
+            tasks, hops, aliases = load_sample(a.data, effective_per_hop, a.seed, pilot_ids, a.batch)
+            master_manifest_sha256 = sha256(master_path)
+        else:
+            tasks, hops, aliases = load_sample(a.data, effective_per_hop, a.seed, pilot_ids)
     except Exception as e:
         sys.exit(f"MuSiQue data/sample error: {e}")
 
@@ -121,13 +183,19 @@ def main():
         sys.exit(f"Ollama/model unavailable: {e}")
 
     manifest = {
-        "study": "exploratory external-dataset pilot; not part of the HotpotQA main study",
+        "study": (f"MuSiQue external evaluation, batch {a.batch}/3; held out from pilot sample"
+                  if a.batch else "exploratory external-dataset pilot; not part of the HotpotQA main study"),
         "dataset": "MuSiQue-Ans v1.0 dev; answerable questions only",
         "source": "https://huggingface.co/datasets/voidful/MuSiQue/tree/a7d9f9adf6191604fc67cde318ee1a86fcf7babc",
         "download_url": "https://huggingface.co/datasets/voidful/MuSiQue/resolve/a7d9f9adf6191604fc67cde318ee1a86fcf7babc/musique_ans_v1.0_dev.jsonl",
         "dataset_sha256": sha256(a.data),
         "sample_seed": a.seed,
-        "sample_per_hop": a.per_hop,
+        "sample_per_hop": a.batch_size_per_hop if a.batch else a.per_hop,
+        "sample_pool_per_hop": effective_per_hop,
+        "master_manifest_sha256": master_manifest_sha256,
+        "batch": a.batch,
+        "batch_count": 3 if a.batch else 1,
+        "pilot_excluded_ids": pilot_ids,
         "sample_n": len(tasks),
         "hop_counts": dict(sorted(Counter(hops.values()).items())),
         "sample_ids": [t.task_id for t, _, _ in tasks],
@@ -141,12 +209,13 @@ def main():
         "p1_max_tool_steps": cfg.p1_max_tool_steps,
         "p2_max_subquestions": cfg.p2_max_subquestions,
         "search_k": cfg.search_k,
-        "answer_scoring": "maximum Hotpot-normalized EM/F1 across MuSiQue answer and aliases; exploratory pilot metric",
+        "answer_scoring": "official MuSiQue SQuAD-style EM/F1, maximum over answer and aliases",
         "started_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     if manifest_path.exists():
         prior = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for key in ("dataset_sha256", "sample_seed", "sample_per_hop", "sample_ids", "model", "model_seed",
+        for key in ("dataset_sha256", "sample_seed", "sample_per_hop", "sample_pool_per_hop", "batch",
+                    "batch_count", "pilot_excluded_ids", "master_manifest_sha256", "sample_ids", "model", "model_seed",
                     "model_digest", "temperature", "timeout_s", "p1_max_tool_steps", "p2_max_subquestions",
                     "search_k", "prompt_version"):
             if prior.get(key) != manifest.get(key):
@@ -188,8 +257,12 @@ def main():
     grouped = defaultdict(list)
     for r in records:
         grouped[(r.workflow.value, hops.get(r.task_id, -1))].append(r)
-    lines = ["# MuSiQue pilot report", "", "**Evidence:** exploratory external-dataset pilot; answerable MuSiQue-Ans dev only.",
-             "", f"Questions: {len(tasks)} ({a.per_hop} each at 2, 3, and 4 hops); trajectory records present: {len(records)}/{len(tasks)*3}.",
+    title = f"# MuSiQue evaluation batch {a.batch}/3" if a.batch else "# MuSiQue pilot report"
+    evidence_label = ("Exploratory external validation batch; answerable MuSiQue-Ans dev only."
+                      if a.batch else "Exploratory external-dataset pilot; answerable MuSiQue-Ans dev only.")
+    per_hop = a.batch_size_per_hop if a.batch else a.per_hop
+    lines = [title, "", f"**Evidence:** {evidence_label}",
+             "", f"Questions: {len(tasks)} ({per_hop} each at 2, 3, and 4 hops); trajectory records present: {len(records)}/{len(tasks)*3}.",
              f"Dataset SHA-256: `{manifest['dataset_sha256']}`.",
              "", "| Workflow | Hops | n | valid | EM | F1 | tokens | latency (s) | failures |",
              "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
@@ -202,7 +275,8 @@ def main():
             mean = lambda xs: sum(xs) / len(xs) if xs else 0.0
             lines.append(f"| {wf} | {hop} | {len(rs)} | {len(valid)} | {mean([r.exact_match for r in rs]):.3f} | {mean([r.f1 for r in rs]):.3f} | {mean([r.input_tokens+r.output_tokens for r in rs]):.0f} | {mean([r.latency_s for r in rs]):.1f} | {len(rs)-len(valid)} |")
     lines += ["", "## Interpretation limits", "",
-              "This small sample is for pipeline feasibility and descriptive comparison only. It is not powered for superiority claims or reliable routing-model training. The MuSiQue dev split was used for this pilot and must not be reused as an untouched final test after examining results. The HotpotQA study is unchanged.",
+              ("This batch is part of a three-stage, 450-question evaluation plan. The 30 pilot questions were excluded. Freeze the protocol across all batches; do not tune from interim scores. The MuSiQue dev split is exploratory and must not be described as a blind test set. The HotpotQA study is unchanged."
+               if a.batch else "This small sample is for pipeline feasibility and descriptive comparison only. It is not powered for superiority claims or reliable routing-model training. The MuSiQue dev split was used for this pilot and must not be reused as an untouched final test after examining results. The HotpotQA study is unchanged."),
               "", f"Model: `{cfg.model}`; prompt: `{cfg.prompt_version}`; planner subquestion cap: {cfg.p2_max_subquestions}; source: [official MuSiQue project](https://github.com/StonyBrookNLP/musique)."]
     report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     manifest["last_updated_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")

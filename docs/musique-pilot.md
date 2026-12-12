@@ -41,3 +41,17 @@ Run with the same virtual environment and local Ollama model:
 ```
 
 The collector is resumable by `(task, workflow)` and refuses to resume when the dataset or sampling/model/prompt identity differs. The generated report and full records remain local because project policy excludes datasets and run artifacts from source control.
+
+## Staged external evaluation
+
+The follow-up evaluation is planned as three non-overlapping batches of 150 answerable questions, with 50 questions at each hop count per batch. The 30 pilot questions are excluded. The first batch freezes all 450 selected IDs in `results/musique_eval_n450/master_manifest.json`; later batches must match that manifest. Keep the configuration fixed across batches and do not use interim scores to tune the workflows or routing policy.
+
+Run each stage in order:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\musique_pilot.py --batch 1 --batch-size-per-hop 50 --seed 20261211
+.\.venv\Scripts\python.exe scripts\musique_pilot.py --batch 2 --batch-size-per-hop 50 --seed 20261211
+.\.venv\Scripts\python.exe scripts\musique_pilot.py --batch 3 --batch-size-per-hop 50 --seed 20261211
+```
+
+Each stage writes to its own directory under `results/`. A stage must complete all 450 workflow records before the next stage starts. These are MuSiQue dev results, so present them as exploratory external validation rather than a blind test-set result.
